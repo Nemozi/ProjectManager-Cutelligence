@@ -1,5 +1,6 @@
 const STATUS = { open: 'Offen', progress: 'In Bearbeitung', done: 'Erledigt' };
 const app = document.getElementById('app');
+const BRAND = '<div class="brand"><img src="logo.svg" alt=""><span><strong>Cutelligence</strong>Project Manager</span></div>';
 
 let data = null;                 // alle Tabellen, siehe db.js
 let me = null;                   // eigener Eintrag aus "members"
@@ -17,6 +18,11 @@ const byDue = (a, b) => (a.due_at ? new Date(a.due_at) : Infinity) - (b.due_at ?
 const children = (id) => data.todos.filter((t) => t.parent_id === id);
 const people = (t) => data.assignments.filter((a) => a.todo_id === t.id).map((a) => byId('members', a.member_id)).filter(Boolean);
 const isLate = (t) => t.due_at && t.status !== 'done' && new Date(t.due_at) < new Date();
+
+// Jeder Ordner und jede Person bekommt der Reihe nach eine von sechs Farben (style.css).
+const hue = (table, r) => `hue-${data[table].indexOf(r) % 6}`;
+const tag = (f) => (f ? `<span class="tag ${hue('folders', f)}">${esc(f.name)}</span>` : '');
+const avatar = (m) => `<span class="avatar ${hue('members', m)}" title="${esc(m.name)}">${esc(m.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase())}</span>`;
 
 // Weg vom Ordner bis zum Über-Todo
 function path(t) {
@@ -105,18 +111,19 @@ function progress(t) {
 }
 
 function card(t) {
-  const names = people(t).map((p) => p.name.split(' ')[0]).join(', ');
+  const team = people(t);
+  const [folder, ...parents] = path(t);
   return `<a class="card ${t.status}" href="#/todo/${t.id}" draggable="true" data-todo="${t.id}">
     <strong>${esc(t.title)}</strong>
-    <small>${path(t).map((x) => esc(x.name || x.title)).join(' › ')}</small>
+    <small>${tag(folder)}${parents.map((x) => esc(x.title)).join(' › ')}</small>
     ${progress(t)}
-    ${t.due_at || names ? `<small class="card-foot"><span class="${isLate(t) ? 'late' : ''}">${t.due_at ? fmtDate(t.due_at) : ''}</span><span>${esc(names)}</span></small>` : ''}
+    ${t.due_at || team.length ? `<small class="card-foot"><span class="${isLate(t) ? 'late' : ''}">${t.due_at ? fmtDate(t.due_at) : ''}</span><span class="avatars">${team.map(avatar).join('')}</span></small>` : ''}
   </a>`;
 }
 
 function boardPage() {
   const list = data.todos.filter((t) => !onlyMine || people(t).includes(me)).sort(byDue);
-  return `<header><h1>Übersicht</h1>
+  return `<header><h1>Hallo, ${esc(me.name.split(' ')[0])}<small>${new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' })}</small></h1>
       <div class="segmented">
         <button data-do="scope" aria-pressed="${!onlyMine}">Alle</button>
         <button data-do="scope" data-v="mine" aria-pressed="${onlyMine}">Meine</button>
@@ -126,7 +133,7 @@ function boardPage() {
     <div class="board">${Object.entries(STATUS).map(([status, label]) => {
       const column = list.filter((t) => t.status === status);
       return `<section class="column" data-status="${status}">
-        <h2>${dot({ status })}${label}<span class="muted">${column.length}</span></h2>${column.map(card).join('')}
+        <h2>${dot({ status })}${label}<span class="muted">${column.length}</span></h2>${column.map(card).join('') || '<p class="empty">Noch nichts hier</p>'}
       </section>`;
     }).join('')}</div>`;
 }
@@ -177,13 +184,13 @@ function markdown(src) {
 function todoPage(t) {
   const names = people(t);
   const subs = children(t.id);
-  return `<nav class="path">${path(t).map((x) => (x.name ? esc(x.name) : `<a href="#/todo/${x.id}">${esc(x.title)}</a>`)).join(' › ')}</nav>
+  return `<nav class="path">${path(t).map((x) => (x.name ? tag(x) : `<a href="#/todo/${x.id}">${esc(x.title)}</a>`)).join(' › ')}</nav>
     <header><h1>${esc(t.title)}</h1><button data-do="download" data-id="${t.id}">Als .md laden</button><button data-do="editTodo" data-id="${t.id}">Bearbeiten</button></header>
     <dl>
       <dt>Status</dt><dd><div class="segmented">${Object.entries(STATUS).map(([k, label]) =>
         `<button data-do="status" data-id="${t.id}" data-v="${k}" aria-pressed="${t.status === k}">${label}</button>`).join('')}</div></dd>
       <dt>Fällig</dt><dd class="${isLate(t) ? 'late' : ''}">${t.due_at ? `${fmtDate(t.due_at)} Uhr` : 'Kein Datum'}</dd>
-      <dt>Eingetragen</dt><dd>${esc(names.map((p) => p.name).join(', ')) || 'Niemand'}
+      <dt>Eingetragen</dt><dd class="people">${names.map((p) => `<span>${avatar(p)}${esc(p.name)}</span>`).join('') || 'Niemand'}
         <button data-do="join" data-id="${t.id}">${names.includes(me) ? 'Austragen' : 'Mich eintragen'}</button></dd>
     </dl>
     ${t.body ? `<article class="panel md" data-id="${t.id}">${markdown(t.body)}</article>` : ''}
@@ -198,7 +205,7 @@ function teamPage() {
   return `<header><h1>Team</h1><button class="primary" data-do="editMember">Nutzer hinzufügen</button></header>
     <p class="muted">Wer hier steht, kann mit seiner E-Mail-Adresse ein Konto erstellen und mitarbeiten.</p>
     <section class="panel">${data.members.map((m) => `<div class="line">
-      <span>${esc(m.name)}<br><small>${esc(m.email)}</small></span><small>${m.admin ? 'Admin' : 'Mitglied'}</small>
+      ${avatar(m)}<span>${esc(m.name)}<br><small>${esc(m.email)}</small></span><small>${m.admin ? 'Admin' : 'Mitglied'}</small>
       ${m === me ? '<small>Du</small>' : `<button data-do="editMember" data-id="${m.id}">Bearbeiten</button>`}
     </div>`).join('')}</section>`;
 }
@@ -207,20 +214,21 @@ function sidebar(route) {
   const link = (href, label) => `<a class="line" href="${href}" ${route === href ? 'aria-current="page"' : ''}>${label}</a>`;
   const tree = (list, depth) => list.map((t) => `<a class="line ${t.status}" style="--depth:${depth}" href="#/todo/${t.id}"
       ${route === `#/todo/${t.id}` ? 'aria-current="page"' : ''}>${dot(t)}<span>${esc(t.title)}</span></a>${tree(children(t.id), depth + 1)}`).join('');
-  return `<nav>${link('#/', 'Übersicht')}${link('#/kalender', 'Kalender')}${me.admin ? link('#/team', 'Team') : ''}
-      ${data.folders.map((f) => `<h2><button data-do="editFolder" data-id="${f.id}" title="Ordner bearbeiten">${esc(f.name)}</button>
+  return `${BRAND}<nav>${link('#/', 'Übersicht')}${link('#/kalender', 'Kalender')}${me.admin ? link('#/team', 'Team') : ''}
+      ${data.folders.map((f) => `<h2 class="${hue('folders', f)}"><button data-do="editFolder" data-id="${f.id}" title="Ordner bearbeiten">${esc(f.name)}</button>
         <button data-do="newTodo" data-folder="${f.id}" aria-label="Neues Todo in ${esc(f.name)}">+</button></h2>
         ${tree(data.todos.filter((t) => t.folder_id === f.id), 0)}`).join('')}
       <button class="new-folder" data-do="editFolder">Neuer Ordner</button>
     </nav>
-    <footer>${esc(me.name)}${db.demo ? '<small>Demo, Daten nur in diesem Browser</small>'
-      : '<button data-do="password">Passwort ändern</button><button data-do="signOut">Abmelden</button>'}</footer>`;
+    <footer>${avatar(me)}<div>${esc(me.name)}${db.demo ? '<small>Demo, Daten nur in diesem Browser</small>'
+      : '<button data-do="password">Passwort ändern</button><button data-do="signOut">Abmelden</button>'}</div></footer>`;
 }
 
 function authPage() {
   const [title, submit] = { signIn: ['Anmelden', 'Anmelden'], signUp: ['Konto erstellen', 'Konto erstellen'], reset: ['Passwort zurücksetzen', 'Link senden'] }[authMode];
   const other = { signIn: 'Ich habe schon ein Konto', signUp: 'Konto erstellen', reset: 'Passwort vergessen' };
   return `<form class="gate" data-auth>
+    ${BRAND}
     <h1>${title}</h1>
     <label>E-Mail<input name="email" type="email" autocomplete="username" required></label>
     ${authMode === 'reset' ? '' : `<label>Passwort<input name="password" type="password" minlength="8" required autocomplete="${authMode === 'signUp' ? 'new' : 'current'}-password"></label>`}
@@ -232,11 +240,11 @@ function authPage() {
 
 function render() {
   if (!db.email) { app.innerHTML = authPage(); return; }
-  if (!data) { app.innerHTML = '<div class="gate"><p>Die Daten konnten nicht geladen werden.</p><button data-do="reload">Erneut versuchen</button><button data-do="signOut">Abmelden</button></div>'; return; }
-  if (!me) { app.innerHTML = '<div class="gate"><p>Dein Konto ist noch nicht im Team. Bitte euren Admin, deine E-Mail-Adresse einzutragen.</p><button data-do="signOut">Abmelden</button></div>'; return; }
+  if (!data) { app.innerHTML = `<div class="gate">${BRAND}<p>Die Daten konnten nicht geladen werden.</p><button data-do="reload">Erneut versuchen</button><button data-do="signOut">Abmelden</button></div>`; return; }
+  if (!me) { app.innerHTML = `<div class="gate">${BRAND}<p>Dein Konto ist noch nicht im Team. Bitte euren Admin, deine E-Mail-Adresse einzutragen.</p><button data-do="signOut">Abmelden</button></div>`; return; }
 
   if (!document.querySelector('main')) {
-    app.innerHTML = '<button id="menu" data-do="menu">Menü</button><aside></aside><main></main>';
+    app.innerHTML = '<button id="menu" data-do="menu"><img src="logo.svg" alt="">Menü</button><aside></aside><main></main>';
   }
   const route = location.hash || '#/';
   const todo = route.startsWith('#/todo/') && byId('todos', route.slice(7));
@@ -477,7 +485,6 @@ addEventListener('hashchange', () => {
 
 // ---------- Start -----------------------------------------------------------
 
-document.title = CONFIG.appName;
 if (location.hash.includes('error_description')) toast('Der Link ist ungültig oder abgelaufen. Bitte fordere einen neuen an.');
 
 let changeTimer;
