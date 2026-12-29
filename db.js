@@ -116,7 +116,7 @@ function demoDb() {
     load: async () => read(),
     async insert(table, row) {
       const data = read();
-      data[table].push({ id: String(Math.random()).slice(2), folder_id: null, parent_id: null, status: 'open', ...row });
+      data[table].push({ id: String(Math.random()).slice(2), folder_id: null, parent_id: null, status: 'open', position: Date.now(), ...row });
       save(data);
     },
     async update(table, id, patch) {

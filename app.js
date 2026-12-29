@@ -14,9 +14,12 @@ let authMode = 'signIn';         // signIn | signUp | reset
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const byId = (table, id) => data[table].find((r) => r.id === id);
 const byDue = (a, b) => (a.due_at ? new Date(a.due_at) : Infinity) - (b.due_at ? new Date(b.due_at) : Infinity) || 0;
+const byPosition = (a, b) => (a.position ?? 0) - (b.position ?? 0);
 
 const children = (id) => data.todos.filter((t) => t.parent_id === id);
-const people = (t) => data.assignments.filter((a) => a.todo_id === t.id).map((a) => byId('members', a.member_id)).filter(Boolean);
+const joined = (t, m) => data.assignments.some((a) => a.todo_id === t.id && a.member_id === m.id);
+// Wer in einem Todo eingetragen ist, gehört automatisch auch zu allen darunter.
+const people = (t) => data.members.filter((m) => [...path(t), t].some((x) => joined(x, m)));
 const isLate = (t) => t.due_at && t.status !== 'done' && new Date(t.due_at) < new Date();
 
 // Jeder Ordner und jede Person bekommt der Reihe nach eine von sechs Farben (style.css).
@@ -48,6 +51,7 @@ function errorText(e) {
     'Password should': 'Das Passwort ist zu schwach.',
     'different from the old': 'Das neue Passwort muss sich vom alten unterscheiden.',
     'members_email_key': 'Diese E-Mail ist schon im Team.',
+    "'position' column": 'In der Datenbank fehlt die Spalte für die Reihenfolge. Bitte update-sortierung.sql ausführen.',
     'row-level security': 'Dafür fehlt dir die Berechtigung.',
   };
   const key = Object.keys(known).find((k) => e.message.includes(k));
@@ -72,6 +76,7 @@ async function refresh() {
     const fresh = db.email ? await db.load() : null;
     if (no !== loadNo) return;   // es läuft schon eine neuere Anfrage
     data = fresh;
+    data?.todos.sort(byPosition);
     me = data?.members.find((m) => m.email === db.email.toLowerCase());
   } catch (e) {
     toast(errorText(e));
@@ -113,7 +118,7 @@ function progress(t) {
 function card(t) {
   const team = people(t);
   const [folder, ...parents] = path(t);
-  return `<a class="card ${t.status}" href="#/todo/${t.id}" draggable="true" data-todo="${t.id}">
+  return `<a class="card ${t.status}" href="#/todo/${t.id}" draggable="false" data-todo="${t.id}">
     <strong>${esc(t.title)}</strong>
     <small>${tag(folder)}${parents.map((x) => esc(x.title)).join(' › ')}</small>
     ${progress(t)}
@@ -184,6 +189,7 @@ function markdown(src) {
 function todoPage(t) {
   const names = people(t);
   const subs = children(t.id);
+  const via = path(t).find((x) => joined(x, me));   // über ein höheres Todo eingetragen
   return `<nav class="path">${path(t).map((x) => (x.name ? tag(x) : `<a href="#/todo/${x.id}">${esc(x.title)}</a>`)).join(' › ')}</nav>
     <header><h1>${esc(t.title)}</h1><button data-do="download" data-id="${t.id}">Als .md laden</button><button data-do="editTodo" data-id="${t.id}">Bearbeiten</button></header>
     <dl>
@@ -191,13 +197,13 @@ function todoPage(t) {
         `<button data-do="status" data-id="${t.id}" data-v="${k}" aria-pressed="${t.status === k}">${label}</button>`).join('')}</div></dd>
       <dt>Fällig</dt><dd class="${isLate(t) ? 'late' : ''}">${t.due_at ? `${fmtDate(t.due_at)} Uhr` : 'Kein Datum'}</dd>
       <dt>Eingetragen</dt><dd class="people">${names.map((p) => `<span>${avatar(p)}${esc(p.name)}</span>`).join('') || 'Niemand'}
-        <button data-do="join" data-id="${t.id}">${names.includes(me) ? 'Austragen' : 'Mich eintragen'}</button></dd>
+        ${via ? `<small>Du bist über „${esc(via.title)}“ dabei</small>` : `<button data-do="join" data-id="${t.id}">${names.includes(me) ? 'Austragen' : 'Mich eintragen'}</button>`}</dd>
     </dl>
     ${t.body ? `<article class="panel md" data-id="${t.id}">${markdown(t.body)}</article>` : ''}
     <section class="panel">
       <header><h2>Unter-Todos</h2><button data-do="newTodo" data-parent="${t.id}">Hinzufügen</button></header>
       ${progress(t)}
-      ${subs.map((s) => `<a class="line ${s.status}" href="#/todo/${s.id}">${dot(s)}<span>${esc(s.title)}</span><small>${s.due_at ? fmtDate(s.due_at) : ''}</small></a>`).join('')}
+      ${subs.map((s) => `<a class="line ${s.status}" href="#/todo/${s.id}" draggable="false" data-todo="${s.id}">${dot(s)}<span>${esc(s.title)}</span><small>${s.due_at ? fmtDate(s.due_at) : ''}</small></a>`).join('')}
     </section>`;
 }
 
@@ -212,7 +218,7 @@ function teamPage() {
 
 function sidebar(route) {
   const link = (href, label) => `<a class="line" href="${href}" ${route === href ? 'aria-current="page"' : ''}>${label}</a>`;
-  const tree = (list, depth) => list.map((t) => `<a class="line ${t.status}" style="--depth:${depth}" href="#/todo/${t.id}"
+  const tree = (list, depth) => list.map((t) => `<a class="line ${t.status}" style="--depth:${depth}" href="#/todo/${t.id}" draggable="false" data-todo="${t.id}"
       ${route === `#/todo/${t.id}` ? 'aria-current="page"' : ''}>${dot(t)}<span>${esc(t.title)}</span></a>${tree(children(t.id), depth + 1)}`).join('');
   return `${BRAND}<nav>${link('#/', 'Übersicht')}${link('#/kalender', 'Kalender')}${me.admin ? link('#/team', 'Team') : ''}
       ${data.folders.map((f) => `<h2 class="${hue('folders', f)}"><button data-do="editFolder" data-id="${f.id}" title="Ordner bearbeiten">${esc(f.name)}</button>
@@ -238,22 +244,30 @@ function authPage() {
   </form>`;
 }
 
+const scrolls = {};   // Scrollstände der Listen, damit sie beim Neuzeichnen bleiben
+const eachScroller = (fn) => document.querySelectorAll('aside nav, .board, .column').forEach((el) => fn(el, el.dataset.status || el.className || 'nav'));
+
 function render() {
+  if (gesture?.mode) return;   // nicht mitten in einer Geste, endGesture zeichnet neu
   if (!db.email) { app.innerHTML = authPage(); return; }
   if (!data) { app.innerHTML = `<div class="gate">${BRAND}<p>Die Daten konnten nicht geladen werden.</p><button data-do="reload">Erneut versuchen</button><button data-do="signOut">Abmelden</button></div>`; return; }
   if (!me) { app.innerHTML = `<div class="gate">${BRAND}<p>Dein Konto ist noch nicht im Team. Bitte euren Admin, deine E-Mail-Adresse einzutragen.</p><button data-do="signOut">Abmelden</button></div>`; return; }
 
   if (!document.querySelector('main')) {
-    app.innerHTML = '<button id="menu" data-do="menu"><img src="logo.svg" alt="">Menü</button><aside></aside><main></main>';
+    app.innerHTML = '<aside></aside><main></main><nav id="tabs"></nav>';
   }
   const route = location.hash || '#/';
   const todo = route.startsWith('#/todo/') && byId('todos', route.slice(7));
+  eachScroller((el, key) => { scrolls[key] = [el.scrollLeft, el.scrollTop]; });
+  document.getElementById('tabs').innerHTML = [['#/', 'Übersicht'], ['#/kalender', 'Kalender']]
+    .map(([href, label]) => `<a href="${href}" ${route === href ? 'aria-current="page"' : ''}>${label}</a>`).join('') + '<button data-do="menu">Listen</button>';
   document.querySelector('aside').innerHTML = sidebar(route);
   document.querySelector('main').innerHTML = todo ? todoPage(todo)
     : route === '#/kalender' ? calendarPage()
     : route === '#/team' && me.admin ? teamPage()
     : boardPage();
   document.querySelectorAll('.md input').forEach((i) => { i.disabled = false; });
+  eachScroller((el, key) => scrolls[key] && el.scrollTo(...scrolls[key]));
 }
 
 
@@ -321,7 +335,7 @@ function todoForm(t, { folder, parent } = {}) {
       title: v.title.trim(),
       body: v.body,
       due_at: v.due === due && t ? t.due_at : fromInput(v.due),
-      ...(inFolder ? { folder_id: v.folder_id } : t ? {} : { parent_id: parent }),
+      ...(inFolder ? { folder_id: v.folder_id, ...(t && t.folder_id !== v.folder_id && { position: Date.now() }) } : t ? {} : { parent_id: parent }),
     }),
     t && {
       question: `„${t.title}“ mit allen Unter-Todos löschen?`,
@@ -393,15 +407,16 @@ function passwordForm() {
 
 // ---------- Aktionen (data-do="…") ------------------------------------------
 
+function changeMonth(step) {
+  month = step ? new Date(month.getFullYear(), month.getMonth() + step, 1) : new Date();
+  render();
+}
+
 const actions = {
-  menu: () => document.body.classList.toggle('menu-open'),
+  menu: () => document.body.classList.add('menu-open'),
   reload: () => location.reload(),
   scope(el) { onlyMine = el.dataset.v === 'mine'; render(); },
-  month(el) {
-    const step = Number(el.dataset.v);
-    month = step ? new Date(month.getFullYear(), month.getMonth() + step, 1) : new Date();
-    render();
-  },
+  month: (el) => changeMonth(Number(el.dataset.v)),
   newTodo: (el) => (data.folders.length ? todoForm(null, el.dataset) : folderForm()),
   editTodo: (el) => todoForm(byId('todos', el.dataset.id)),
   newEvent: (el) => eventForm(null, el.dataset.v),
@@ -428,7 +443,7 @@ const actions = {
 
 document.addEventListener('click', (e) => {
   const el = e.target.closest('a, [data-do]');
-  if (el?.closest('aside a')) document.body.classList.remove('menu-open');
+  if (el?.closest('aside a, #tabs a')) document.body.classList.remove('menu-open');
   if (el?.dataset.do) actions[el.dataset.do](el);
 });
 
@@ -442,24 +457,153 @@ document.addEventListener('change', (e) => {
   run(() => db.update('todos', box.dataset.id, { body }));
 });
 
-// Karten zwischen den Spalten verschieben
-document.addEventListener('dragstart', (e) => {
-  const id = e.target.closest?.('[data-todo]')?.dataset.todo;
-  if (id) e.dataTransfer.setData('todo', id);
+
+// ---------- Ziehen und Wischen ----------------------------------------------
+//
+// Karten und Zeilen (data-todo) verschieben: mit der Maus direkt ziehen, auf dem Handy lange drücken.
+// Handy: Zeile nach rechts wischen = erledigt, Kalender wischen = Monat, Formular nach unten ziehen = schließen.
+
+let gesture = null;
+let blockClick = false;   // nach einer Geste keinen Link öffnen
+
+const sameList = (a, b) => a.parent_id === b.parent_id && a.folder_id === b.folder_id;
+
+// Todo vor ein anderes setzen, ohne next ans Ende
+function reorder(t, next) {
+  const list = data.todos.filter((x) => x !== t && sameList(x, t));
+  list.splice(next ? list.indexOf(next) : list.length, 0, t);
+  const moved = list.map((x, i) => [x, i + 1]).filter(([x, position]) => x.position !== position);
+  moved.forEach(([x, position]) => { x.position = position; });
+  data.todos.sort(byPosition);
+  render();
+  run(() => Promise.all(moved.map(([x, position]) => db.update('todos', x.id, { position }))));
+}
+
+// Ziel unter dem Finger markieren. Liefert die Aktion fürs Loslassen.
+function findDrop({ item, x, y }) {
+  document.querySelectorAll('.over, .drop-before, .drop-after').forEach((el) => el.classList.remove('over', 'drop-before', 'drop-after'));
+  const under = document.elementFromPoint(x, y);
+  const t = byId('todos', item.dataset.todo);
+
+  if (item.matches('.card')) {
+    const column = under?.closest('.column');
+    column?.classList.add('over');
+    return column && column.dataset.status !== t.status ? () => setStatus(t.id, column.dataset.status) : null;
+  }
+
+  const box = item.closest('nav, .panel');
+  const row = under?.closest('.line[data-todo]');
+  if (!row || !box.contains(row)) return null;
+  const hit = byId('todos', row.dataset.todo);
+  const target = [...path(hit), hit].find((p) => 'status' in p && sameList(p, t));   // Eintrag derselben Ebene
+  if (!target || target === t) return null;
+  const { top, height } = row.getBoundingClientRect();
+  const list = data.todos.filter((p) => p !== t && sameList(p, t));
+  const next = target === hit && y < top + height / 2 ? target : list[list.indexOf(target) + 1];
+  const rows = [...box.querySelectorAll('.line[data-todo]')];
+  if (next) rows.find((r) => r.dataset.todo === next.id).classList.add('drop-before');
+  else rows.filter((r) => [...path(byId('todos', r.dataset.todo)), byId('todos', r.dataset.todo)].includes(target)).pop().classList.add('drop-after');
+  return () => reorder(t, next);
+}
+
+function startDrag() {
+  const { item } = gesture;
+  const { left, top, width } = item.getBoundingClientRect();
+  const ghost = item.cloneNode(true);
+  ghost.classList.add('ghost');
+  Object.assign(ghost.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` });
+  document.body.append(ghost);
+  document.body.classList.add('is-dragging');
+  item.classList.add('dragging');
+  Object.assign(gesture, { mode: 'drag', ghost });
+  navigator.vibrate?.(10);
+  requestAnimationFrame(autoScroll);
+}
+
+// Am Rand weiterscrollen, solange gezogen wird
+function autoScroll() {
+  if (gesture?.mode !== 'drag') return;
+  const { x, y } = gesture;
+  const under = document.elementFromPoint(x, y);
+  ['.column', '.board', 'aside nav', 'main'].forEach((selector) => {
+    const el = under?.closest(selector);
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const step = (pos, from, to) => (pos < from + 45 ? -9 : pos > to - 45 ? 9 : 0);
+    el.scrollBy(selector === '.board' ? step(x, r.left, r.right) : 0, step(y, r.top, r.bottom));
+  });
+  findDrop(gesture);
+  requestAnimationFrame(autoScroll);
+}
+
+function endGesture(done) {
+  const g = gesture;
+  if (!g) return;
+  clearTimeout(g.timer);
+  const drop = done && g.mode === 'drag' && findDrop(g);
+  gesture = null;
+  if (!g.mode) return;
+  blockClick = true;
+  setTimeout(() => { blockClick = false; }, 400);
+  const dx = g.x - g.startX;
+
+  if (g.mode === 'sheet') {
+    g.sheet.style.translate = '';
+    if (done && g.y - g.startY > 90) g.sheet.querySelector('[name=cancel]').click();
+    return;
+  }
+  g.ghost?.remove();
+  document.body.classList.remove('is-dragging');
+  if (drop) drop();
+  else if (done && g.mode === 'swipe' && g.item && dx > 70) {
+    const t = byId('todos', g.item.dataset.todo);
+    setStatus(t.id, t.status === 'done' ? 'open' : 'done');
+  } else if (done && g.mode === 'swipe' && !g.item && Math.abs(dx) > 60) changeMonth(dx < 0 ? 1 : -1);
+  else render();
+}
+
+document.addEventListener('pointerdown', (e) => {
+  if (!e.isPrimary || e.button) return;
+  endGesture(false);
+  const touch = e.pointerType !== 'mouse';
+  const item = e.target.closest('[data-todo]');
+  const sheet = touch && innerWidth <= 800 && e.target.closest('dialog h2')?.closest('dialog');
+  const swipe = touch && (item ? item.matches('.line') : e.target.closest('main')?.querySelector('.calendar'));
+  if (!item && !sheet && !swipe) return;
+  gesture = { item, sheet, swipe, touch, startX: e.clientX, startY: e.clientY, x: e.clientX, y: e.clientY };
+  if (item && touch) gesture.timer = setTimeout(startDrag, 350);
 });
-document.addEventListener('dragover', (e) => {
-  const column = e.dataTransfer.types.includes('todo') && e.target.closest('.column');
-  document.querySelectorAll('.column.over').forEach((c) => c !== column && c.classList.remove('over'));
-  if (column) { e.preventDefault(); column.classList.add('over'); }
+
+document.addEventListener('pointermove', (e) => {
+  const g = gesture;
+  if (!g || !e.isPrimary) return;
+  g.x = e.clientX;
+  g.y = e.clientY;
+  const dx = g.x - g.startX;
+  const dy = g.y - g.startY;
+  if (!g.mode && Math.hypot(dx, dy) > 8) {
+    clearTimeout(g.timer);
+    if (g.sheet) g.mode = 'sheet';
+    else if (!g.touch) startDrag();
+    else if (g.swipe && Math.abs(dx) > Math.abs(dy)) g.mode = 'swipe';
+    else gesture = null;   // normales Scrollen
+  }
+  if (g.mode === 'sheet') g.sheet.style.translate = `0 ${Math.max(0, dy)}px`;
+  if (g.mode === 'swipe' && g.item) g.item.style.translate = `${Math.min(90, Math.max(0, dx))}px`;
+  if (g.mode === 'drag') {
+    g.ghost.style.translate = `${dx}px ${dy}px`;
+    findDrop(g);
+  }
 });
-document.addEventListener('dragend', () => document.querySelectorAll('.column.over').forEach((c) => c.classList.remove('over')));
-document.addEventListener('drop', (e) => {
-  const column = e.target.closest('.column');
-  const id = e.dataTransfer.getData('todo');
-  if (!column || !id) return;
-  e.preventDefault();
-  setStatus(id, column.dataset.status);
-});
+
+document.addEventListener('pointerup', (e) => e.isPrimary && endGesture(true));
+document.addEventListener('pointercancel', () => endGesture(false));
+document.addEventListener('touchmove', (e) => { if (gesture?.mode) e.preventDefault(); }, { passive: false });
+document.addEventListener('contextmenu', (e) => { if (gesture?.touch && gesture.item) e.preventDefault(); });
+document.addEventListener('click', (e) => {
+  if (blockClick && e.isTrusted) { e.preventDefault(); e.stopPropagation(); }
+}, true);
+
 
 document.addEventListener('submit', async (e) => {
   if (!e.target.matches('[data-auth]')) return;
