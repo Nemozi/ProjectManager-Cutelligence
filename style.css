@@ -181,11 +181,14 @@ dialog .danger { margin-right: auto; }
 .line[data-todo] { touch-action: pan-y; box-shadow: -90px 0 0 var(--swipe, transparent); }
 .line[style*=translate] { --swipe: var(--done); }
 .dragging { opacity: .35; }
-.ghost { position: fixed; z-index: 10; margin: 0; pointer-events: none; box-shadow: 0 10px 30px #0004; transition: none; }
-.line.ghost { padding: 8px 12px; border-radius: 10px; background: var(--card); }
-.is-dragging { cursor: grabbing; }
-.line.drop-before { box-shadow: 0 -2px 0 var(--accent); }
-.line.drop-after { box-shadow: 0 2px 0 var(--accent); }
+.ghost { position: fixed; z-index: 10; display: flex; align-items: center; gap: 8px; max-width: 200px; padding: 5px 11px; border-radius: 99px; pointer-events: none;
+  font-size: 13px; background: color-mix(in srgb, var(--card) 82%, transparent); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px); box-shadow: 0 0 0 1px var(--line), 0 6px 18px #0003; }
+.ghost span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.is-dragging, .is-dragging * { cursor: grabbing; }
+.lifted { position: absolute; opacity: 0; pointer-events: none; }
+.line.gap, aside .line.gap { background: var(--accent-soft); color: var(--accent-text); }
+.line.gap > * { opacity: .45; }
+.is-dragging .line:not(.gap):hover { background: none; }
 
 /* ---------- Handy ---------- */
 

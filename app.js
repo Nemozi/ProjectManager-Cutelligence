@@ -479,43 +479,69 @@ function reorder(t, next) {
   run(() => Promise.all(moved.map(([x, position]) => db.update('todos', x.id, { position }))));
 }
 
-// Ziel unter dem Finger markieren. Liefert die Aktion fürs Loslassen.
-function findDrop({ item, x, y }) {
-  document.querySelectorAll('.over, .drop-before, .drop-after').forEach((el) => el.classList.remove('over', 'drop-before', 'drop-after'));
-  const under = document.elementFromPoint(x, y);
-  const t = byId('todos', item.dataset.todo);
+// Ziel unter dem Zeiger suchen und zeigen. g.drop ist die Aktion fürs Loslassen.
+function findDrop(g) {
+  const under = document.elementFromPoint(g.x, g.y);
+  const t = byId('todos', g.item.dataset.todo);
 
-  if (item.matches('.card')) {
+  if (g.item.matches('.card')) {
     const column = under?.closest('.column');
-    column?.classList.add('over');
-    return column && column.dataset.status !== t.status ? () => setStatus(t.id, column.dataset.status) : null;
+    document.querySelectorAll('.column').forEach((c) => c.classList.toggle('over', c === column));
+    g.drop = column && column.dataset.status !== t.status ? () => setStatus(t.id, column.dataset.status) : null;
+    return;
   }
 
-  const box = item.closest('nav, .panel');
+  // Liste: Der Platzhalter wandert mit, die anderen Zeilen machen Platz.
   const row = under?.closest('.line[data-todo]');
-  if (!row || !box.contains(row)) return null;
+  if (!row || !g.box.contains(row)) return;
   const hit = byId('todos', row.dataset.todo);
   const target = [...path(hit), hit].find((p) => 'status' in p && sameList(p, t));   // Eintrag derselben Ebene
-  if (!target || target === t) return null;
+  if (!target || target === t) return;
   const { top, height } = row.getBoundingClientRect();
   const list = data.todos.filter((p) => p !== t && sameList(p, t));
-  const next = target === hit && y < top + height / 2 ? target : list[list.indexOf(target) + 1];
-  const rows = [...box.querySelectorAll('.line[data-todo]')];
-  if (next) rows.find((r) => r.dataset.todo === next.id).classList.add('drop-before');
-  else rows.filter((r) => [...path(byId('todos', r.dataset.todo)), byId('todos', r.dataset.todo)].includes(target)).pop().classList.add('drop-after');
-  return () => reorder(t, next);
+  const next = target === hit && g.y < top + height / 2 ? target : list[list.indexOf(target) + 1];
+  const key = next?.id ?? 'end';
+  if (g.key === key) return;
+  g.key = key;
+  g.drop = () => reorder(t, next);
+  if (next) rowsOf(g.box, next)[0].before(...g.gap);
+  else rowsOf(g.box, target).pop().after(...g.gap);
+}
+
+// Zeilen eines Todos samt Unter-Todos
+const rowsOf = (box, t) => [...box.querySelectorAll('.line[data-todo]:not(.lifted)')].filter((r) => {
+  const x = byId('todos', r.dataset.todo);
+  return x === t || path(x).includes(t);
+});
+
+// Am Zeiger hängt nur ein kleines Etikett, damit das Ziel sichtbar bleibt.
+function moveGhost({ ghost, touch, x, y }) {
+  const left = touch ? x - ghost.offsetWidth / 2 : x + 16;
+  ghost.style.left = `${Math.max(8, Math.min(left, innerWidth - ghost.offsetWidth - 8))}px`;
+  ghost.style.top = `${y - (touch ? 70 : ghost.offsetHeight / 2)}px`;
 }
 
 function startDrag() {
-  const { item } = gesture;
-  const { left, top, width } = item.getBoundingClientRect();
-  const ghost = item.cloneNode(true);
-  ghost.classList.add('ghost');
-  Object.assign(ghost.style, { left: `${left}px`, top: `${top}px`, width: `${width}px` });
-  document.body.append(ghost);
+  const g = gesture;
+  const t = byId('todos', g.item.dataset.todo);
+  g.mode = 'drag';
+  g.ghost = document.createElement('div');
+  g.ghost.className = 'ghost';
+  g.ghost.innerHTML = `${dot(t)}<span>${esc(t.title)}</span>`;
+  document.body.append(g.ghost);
   document.body.classList.add('is-dragging');
-  item.classList.add('dragging');
-  Object.assign(gesture, { mode: 'drag', ghost });
+  if (g.item.matches('.card')) {
+    g.item.classList.add('dragging');
+  } else {
+    // Die echten Zeilen bleiben unsichtbar stehen: Safari verliert sonst die Berührung.
+    g.box = g.item.closest('nav, .panel');
+    const rows = rowsOf(g.box, t);
+    g.gap = rows.map((r) => r.cloneNode(true));
+    g.gap.forEach((r) => r.classList.add('gap'));
+    rows[0].before(...g.gap);
+    rows.forEach((r) => r.classList.add('lifted'));
+  }
+  moveGhost(g);
   navigator.vibrate?.(10);
   requestAnimationFrame(autoScroll);
 }
@@ -540,7 +566,8 @@ function endGesture(done) {
   const g = gesture;
   if (!g) return;
   clearTimeout(g.timer);
-  const drop = done && g.mode === 'drag' && findDrop(g);
+  if (done && g.mode === 'drag') findDrop(g);
+  const drop = done && g.drop;
   gesture = null;
   if (!g.mode) return;
   blockClick = true;
@@ -591,13 +618,14 @@ document.addEventListener('pointermove', (e) => {
   if (g.mode === 'sheet') g.sheet.style.translate = `0 ${Math.max(0, dy)}px`;
   if (g.mode === 'swipe' && g.item) g.item.style.translate = `${Math.min(90, Math.max(0, dx))}px`;
   if (g.mode === 'drag') {
-    g.ghost.style.translate = `${dx}px ${dy}px`;
+    moveGhost(g);
     findDrop(g);
   }
 });
 
 document.addEventListener('pointerup', (e) => e.isPrimary && endGesture(true));
 document.addEventListener('pointercancel', () => endGesture(false));
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && gesture?.mode === 'drag') endGesture(false); });
 document.addEventListener('touchmove', (e) => { if (gesture?.mode) e.preventDefault(); }, { passive: false });
 document.addEventListener('contextmenu', (e) => { if (gesture?.touch && gesture.item) e.preventDefault(); });
 document.addEventListener('click', (e) => {
